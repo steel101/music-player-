@@ -85,10 +85,11 @@ class DownloadService : Service() {
             startForeground(NOTIFICATION_ID_BASE, initialNotification)
         }
 
-        val job = serviceScope.launch {
+        val job = serviceScope.launch(start = CoroutineStart.LAZY) {
             startDownload(trackTitle, artistName, trackKey, isVideo)
         }
         activeJobs[trackKey] = job
+        job.start()
 
         return START_NOT_STICKY
     }
@@ -114,7 +115,7 @@ class DownloadService : Service() {
             .build()
     }
 
-    private suspend fun startDownload(trackTitle: String, artistName: String, trackKey: String, isVideo: Boolean) {
+    private suspend fun startDownload(trackTitle: String, artistName: String, trackKey: String, isVideo: Boolean, attempt: Int = 1) {
         DownloadStatus.updateProgress(trackKey, 0f)
         showNotification(trackTitle, trackKey, true, 0)
 
@@ -282,6 +283,12 @@ class DownloadService : Service() {
                 android.util.Log.d("DownloadService", "Download cancelled and file deleted: $trackKey")
             } else {
                 if (!fileWritten) outputFile?.delete()
+                if (attempt < 3) {
+                    android.util.Log.w("DownloadService", "Download attempt $attempt failed, retrying: $trackKey", e)
+                    activeCalls.remove(trackKey)
+                    delay(1500)
+                    return startDownload(trackTitle, artistName, trackKey, isVideo, attempt + 1)
+                }
                 android.util.Log.e("DownloadService", "Download failed: $trackKey", e)
                 showNotification(trackTitle, trackKey, false, 0, false)
             }
