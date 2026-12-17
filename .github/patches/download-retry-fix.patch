@@ -1,0 +1,54 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index a0381ae..ddf69e2 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -24,8 +24,8 @@ android {
+         applicationId = "com.steel101.musicplayer"
+         minSdk = 31
+         targetSdk = 37
+-        versionCode = 19
+-        versionName = "1.0.19"
++        versionCode = 20
++        versionName = "1.0.20"
+ 
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+ 
+diff --git a/app/src/main/java/com/steel101/musicplayer/network/DownloadService.kt b/app/src/main/java/com/steel101/musicplayer/network/DownloadService.kt
+index c592924..2ab5120 100644
+--- a/app/src/main/java/com/steel101/musicplayer/network/DownloadService.kt
++++ b/app/src/main/java/com/steel101/musicplayer/network/DownloadService.kt
+@@ -85,10 +85,11 @@ class DownloadService : Service() {
+             startForeground(NOTIFICATION_ID_BASE, initialNotification)
+         }
+ 
+-        val job = serviceScope.launch {
++        val job = serviceScope.launch(start = CoroutineStart.LAZY) {
+             startDownload(trackTitle, artistName, trackKey, isVideo)
+         }
+         activeJobs[trackKey] = job
++        job.start()
+ 
+         return START_NOT_STICKY
+     }
+@@ -114,7 +115,7 @@ class DownloadService : Service() {
+             .build()
+     }
+ 
+-    private suspend fun startDownload(trackTitle: String, artistName: String, trackKey: String, isVideo: Boolean) {
++    private suspend fun startDownload(trackTitle: String, artistName: String, trackKey: String, isVideo: Boolean, attempt: Int = 1) {
+         DownloadStatus.updateProgress(trackKey, 0f)
+         showNotification(trackTitle, trackKey, true, 0)
+ 
+@@ -282,6 +283,12 @@ class DownloadService : Service() {
+                 android.util.Log.d("DownloadService", "Download cancelled and file deleted: $trackKey")
+             } else {
+                 if (!fileWritten) outputFile?.delete()
++                if (attempt < 3) {
++                    android.util.Log.w("DownloadService", "Download attempt $attempt failed, retrying: $trackKey", e)
++                    activeCalls.remove(trackKey)
++                    delay(1500)
++                    return startDownload(trackTitle, artistName, trackKey, isVideo, attempt + 1)
++                }
+                 android.util.Log.e("DownloadService", "Download failed: $trackKey", e)
+                 showNotification(trackTitle, trackKey, false, 0, false)
+             }

@@ -1,0 +1,23 @@
+name: Apply download retry fix
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Apply patch, commit, and remove temp files
+        run: |
+          git apply --recount --ignore-whitespace .github/patches/download-retry-fix.patch
+          rm -f .github/patches/download-retry-fix.patch .github/workflows/apply-download-retry-fix.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Retry failed downloads automatically"
+          git push
