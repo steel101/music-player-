@@ -19,6 +19,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
@@ -1609,8 +1610,8 @@ class MusicViewModel(
                 val videoItem = searchExtractor.initialPage.items.filterIsInstance<StreamInfoItem>().firstOrNull()
                 if (videoItem != null) {
                     val streamData = resolveStreamUrl(videoItem.url, video = true) ?: return@launch
-                    val streamUrl = streamData.first
-                    val artworkUrl = streamData.second
+                    val streamUrl = streamData.url
+                    val artworkUrl = streamData.artworkUrl
 
                     withContext(Dispatchers.Main) {
                         val extras = Bundle().apply {
@@ -1632,6 +1633,7 @@ class MusicViewModel(
                         val mediaItem = MediaItem.Builder()
                             .setMediaId("yt_video_${videoItem.url.hashCode()}")
                             .setUri(Uri.parse(streamUrl))
+                            .apply { streamData.mimeType?.let { setMimeType(it) } }
                             .setMediaMetadata(metadata)
                             .build()
 
@@ -2544,8 +2546,8 @@ class MusicViewModel(
                 }
                 return@launch
             }
-            val streamUrl = streamData.first
-            val artworkUrl = streamData.second
+            val streamUrl = streamData.url
+            val artworkUrl = streamData.artworkUrl
 
             withContext(Dispatchers.Main) {
                 val extras = Bundle().apply {
@@ -2562,6 +2564,7 @@ class MusicViewModel(
                 val mediaItem = MediaItem.Builder()
                     .setMediaId("yt_${item.url.hashCode()}")
                     .setUri(Uri.parse(streamUrl))
+                    .apply { streamData.mimeType?.let { setMimeType(it) } }
                     .setMediaMetadata(metadata)
                     .build()
 
@@ -2599,8 +2602,8 @@ class MusicViewModel(
     private fun addYoutubeStreamToQueue(item: StreamInfoItem) {
         viewModelScope.launch(Dispatchers.IO) {
             val streamData = resolveStreamUrl(item.url) ?: return@launch
-            val streamUrl = streamData.first
-            val artworkUrl = streamData.second
+            val streamUrl = streamData.url
+            val artworkUrl = streamData.artworkUrl
 
             withContext(Dispatchers.Main) {
                 val extras = Bundle().apply {
@@ -2624,11 +2627,18 @@ class MusicViewModel(
         }
     }
 
-    private suspend fun resolveStreamUrl(url: String, video: Boolean = false): Pair<String, String?>? {
+    private data class ResolvedStream(
+        val url: String,
+        val artworkUrl: String?,
+        val mimeType: String? = null
+    )
+
+    private suspend fun resolveStreamUrl(url: String, video: Boolean = false): ResolvedStream? {
         return try {
             val youtube = ServiceList.YouTube
             val streamExtractor = youtube.getStreamExtractor(url)
             streamExtractor.fetchPage()
+            val artworkUrl = streamExtractor.thumbnails?.firstOrNull()?.url
             
             if (video) {
                 val videoStream = streamExtractor.videoStreams
@@ -2637,12 +2647,20 @@ class MusicViewModel(
                     ?: streamExtractor.videoStreams.maxByOrNull { it.bitrate }
                 
                 if (videoStream?.url != null) {
-                    videoStream.url!! to streamExtractor.thumbnails?.firstOrNull()?.url
+                    ResolvedStream(videoStream.url!!, artworkUrl)
                 } else {
-                    val audioStream = streamExtractor.audioStreams.maxByOrNull { it.bitrate }
-                    if (audioStream?.url != null) {
-                        audioStream.url!! to streamExtractor.thumbnails?.firstOrNull()?.url
-                    } else null
+                    // YouTube often returns only separate video-only and audio-only streams now,
+                    // so streamExtractor.videoStreams can be empty. The HLS manifest contains
+                    // both video and audio, and ExoPlayer plays the separate audio rendition.
+                    val hlsUrl = try { streamExtractor.hlsUrl } catch (e: Exception) { null }
+                    if (!hlsUrl.isNullOrEmpty()) {
+                        ResolvedStream(hlsUrl, artworkUrl, MimeTypes.APPLICATION_M3U8)
+                    } else {
+                        val audioStream = streamExtractor.audioStreams.maxByOrNull { it.bitrate }
+                        if (audioStream?.url != null) {
+                            ResolvedStream(audioStream.url!!, artworkUrl)
+                        } else null
+                    }
                 }
             } else {
                 val audioStream = streamExtractor.audioStreams
@@ -2651,11 +2669,11 @@ class MusicViewModel(
                     ?: streamExtractor.audioStreams.maxByOrNull { it.bitrate }
                 
                 if (audioStream?.url != null) {
-                    audioStream.url!! to streamExtractor.thumbnails?.firstOrNull()?.url
+                    ResolvedStream(audioStream.url!!, artworkUrl)
                 } else {
                     val fallbackStream = streamExtractor.videoStreams.minByOrNull { it.bitrate }
                     if (fallbackStream?.url != null) {
-                        fallbackStream.url!! to streamExtractor.thumbnails?.firstOrNull()?.url
+                        ResolvedStream(fallbackStream.url!!, artworkUrl)
                     } else null
                 }
             }

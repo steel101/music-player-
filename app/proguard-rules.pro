@@ -1,4 +1,5 @@
 -dontwarn androidx.media3.**
+-keep class androidx.media3.exoplayer.hls.** { *; }
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -dontwarn javax.annotation.**
