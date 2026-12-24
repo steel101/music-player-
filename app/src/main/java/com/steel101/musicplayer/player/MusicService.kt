@@ -43,8 +43,11 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.steel101.musicplayer.MusicApplication
 import com.steel101.musicplayer.data.Song
+import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import com.steel101.musicplayer.network.AppDownloader
 
 @kotlin.OptIn(UnstableApi::class)
 class MusicService : MediaLibraryService() {
@@ -201,80 +204,110 @@ class MusicService : MediaLibraryService() {
     private var crossfadeDurationMs: Long = 2000
 
     private fun startRadioForCurrentTrack() {
+        try {
+            NewPipe.init(AppDownloader(), Localization("US", "en"))
+        } catch (e: Exception) {
+            // Already initialized
+        }
+
         val currentItem = exoPlayer.currentMediaItem
-        val title = currentItem?.mediaMetadata?.title?.toString() ?: "Unknown"
-        val artist = currentItem?.mediaMetadata?.artist?.toString() ?: "Unknown"
+        val metadata = currentItem?.mediaMetadata ?: exoPlayer.mediaMetadata
+        var title = metadata?.title?.toString()
+        var artist = metadata?.artist?.toString()
 
+        if (title.isNullOrEmpty() || artist.isNullOrEmpty()) {
+            scope.launch(Dispatchers.IO) {
+                try {
+                    val repository = (application as MusicApplication).repository
+                    val firstSong = repository.getSongs().firstOrNull()
+                    val fallbackTitle = firstSong?.title ?: "Unknown"
+                    val fallbackArtist = firstSong?.artist ?: "Unknown"
+                    Log.d("MusicService", "ACTION_START_RADIO triggered for: $fallbackTitle - $fallbackArtist")
+                    executeRadioFetch(fallbackTitle, fallbackArtist)
+                } catch (e: Exception) {
+                    Log.e("MusicService", "Radio error", e)
+                }
+            }
+            return
+        }
+
+        Log.d("MusicService", "ACTION_START_RADIO triggered for: $title - $artist")
         scope.launch(Dispatchers.IO) {
-            try {
-                val query = "$title $artist"
-                val youtube = ServiceList.YouTube
-                val searchExtractor = youtube.getSearchExtractor(query)
-                searchExtractor.fetchPage()
-                val result = searchExtractor.initialPage.items.filterIsInstance<StreamInfoItem>().firstOrNull()
-                val radioTargetUrl = result?.url ?: currentItem?.localConfiguration?.uri?.toString()
+            executeRadioFetch(title, artist)
+        }
+    }
 
-                if (radioTargetUrl != null) {
-                    val streamExtractor = youtube.getStreamExtractor(radioTargetUrl)
-                    streamExtractor.fetchPage()
+    private suspend fun executeRadioFetch(title: String, artist: String) {
+        try {
+            val query = "$title $artist"
+            val youtube = ServiceList.YouTube
+            val searchExtractor = youtube.getSearchExtractor(query)
+            searchExtractor.fetchPage()
+            val result = searchExtractor.initialPage.items.filterIsInstance<StreamInfoItem>().firstOrNull()
+            val radioTargetUrl = result?.url ?: exoPlayer.currentMediaItem?.localConfiguration?.uri?.toString()
 
-                    val itemsToProcess = mutableListOf<StreamInfoItem>()
-                    if (result != null) {
-                        itemsToProcess.add(result)
-                    }
-                    streamExtractor.relatedItems?.items?.filterIsInstance<StreamInfoItem>()?.let {
-                        itemsToProcess.addAll(it.take(15))
-                    }
+            if (radioTargetUrl != null) {
+                val streamExtractor = youtube.getStreamExtractor(radioTargetUrl)
+                streamExtractor.fetchPage()
 
-                    val mediaItems = mutableListOf<androidx.media3.common.MediaItem>()
-                    for (item in itemsToProcess) {
-                        try {
-                            val se = youtube.getStreamExtractor(item.url)
-                            se.fetchPage()
-                            val artworkUrl = se.thumbnails?.firstOrNull()?.url
-                            val audioStream = se.audioStreams
-                                .maxByOrNull { it.bitrate }
-                            val streamUrl = audioStream?.url ?: se.videoStreams.minByOrNull { it.bitrate }?.url
+                val itemsToProcess = mutableListOf<StreamInfoItem>()
+                result?.let { itemsToProcess.add(it) }
+                streamExtractor.relatedItems?.items?.filterIsInstance<StreamInfoItem>()?.let {
+                    itemsToProcess.addAll(it.take(15))
+                }
 
-                            if (streamUrl != null) {
-                                val metadata = androidx.media3.common.MediaMetadata.Builder()
-                                    .setTitle(item.name)
-                                    .setArtist(item.uploaderName)
-                                    .setArtworkUri(artworkUrl?.let { Uri.parse(it) } ?: item.thumbnails?.firstOrNull()?.url?.let { Uri.parse(it) })
-                                    .setIsBrowsable(false)
-                                    .setIsPlayable(true)
-                                    .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC)
-                                    .build()
+                val mediaItems = mutableListOf<androidx.media3.common.MediaItem>()
+                for (item in itemsToProcess) {
+                    try {
+                        val se = youtube.getStreamExtractor(item.url)
+                        se.fetchPage()
+                        val artworkUrl = se.thumbnails?.firstOrNull()?.url
+                        val audioStream = se.audioStreams
+                            .maxByOrNull { it.bitrate }
+                        val streamUrl = audioStream?.url ?: se.videoStreams.minByOrNull { it.bitrate }?.url
 
-                                val mediaItem = androidx.media3.common.MediaItem.Builder()
-                                    .setMediaId("yt_radio_${item.url.hashCode()}")
-                                    .setUri(Uri.parse(streamUrl))
-                                    .setMediaMetadata(metadata)
-                                    .build()
+                        if (streamUrl != null) {
+                            val trackMetadata = androidx.media3.common.MediaMetadata.Builder()
+                                .setTitle(item.name)
+                                .setArtist(item.uploaderName)
+                                .setArtworkUri(artworkUrl?.let { Uri.parse(it) } ?: item.thumbnails?.firstOrNull()?.url?.let { Uri.parse(it) })
+                                .setIsBrowsable(false)
+                                .setIsPlayable(true)
+                                .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC)
+                                .build()
 
-                                mediaItems.add(mediaItem)
-                            }
-                        } catch (e: Exception) {
-                            Log.e("MusicService", "Error resolving radio item ${item.name}", e)
+                            val mediaItem = androidx.media3.common.MediaItem.Builder()
+                                .setMediaId("yt_radio_${item.url.hashCode()}")
+                                .setUri(Uri.parse(streamUrl))
+                                .setMediaMetadata(trackMetadata)
+                                .build()
+
+                            mediaItems.add(mediaItem)
                         }
-                    }
-
-                    if (mediaItems.isNotEmpty()) {
-                        withContext(Dispatchers.Main) {
-                            exoPlayer.setMediaItems(mediaItems)
-                            exoPlayer.prepare()
-                            exoPlayer.play()
-                        }
+                    } catch (e: Exception) {
+                        Log.e("MusicService", "Error resolving radio item ${item.name}", e)
                     }
                 }
-            } catch (e: Exception) {
-                Log.e("MusicService", "Failed to start radio from Android Auto", e)
+
+                if (mediaItems.isNotEmpty()) {
+                    withContext(Dispatchers.Main) {
+                        exoPlayer.setMediaItems(mediaItems)
+                        exoPlayer.prepare()
+                        exoPlayer.play()
+                    }
+                }
             }
+        } catch (e: Exception) {
+            Log.e("MusicService", "Radio error", e)
         }
     }
 
     override fun onCreate() {
         super.onCreate()
+
+        try {
+            NewPipe.init(AppDownloader(), Localization("US", "en"))
+        } catch (e: Exception) {}
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -691,7 +724,7 @@ class MusicService : MediaLibraryService() {
                 startPositionMs: Long
             ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
                 val shouldPassThrough = controller.packageName == packageName ||
-                    mediaItems.any { it.localConfiguration?.uri != null || !it.mediaId.startsWith("SONG_") }
+                    mediaItems.any { it.localConfiguration?.uri != null || !it.mediaId.startsWith("SONG_") || it.mediaId.startsWith("yt_radio_") }
 
                 if (shouldPassThrough) {
                     return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
@@ -741,7 +774,7 @@ class MusicService : MediaLibraryService() {
                 mediaItems: List<androidx.media3.common.MediaItem>
             ): ListenableFuture<List<androidx.media3.common.MediaItem>> {
                 val shouldPassThrough = controller.packageName == packageName ||
-                    mediaItems.any { it.localConfiguration?.uri != null || !it.mediaId.startsWith("SONG_") }
+                    mediaItems.any { it.localConfiguration?.uri != null || !it.mediaId.startsWith("SONG_") || it.mediaId.startsWith("yt_radio_") }
 
                 if (shouldPassThrough) {
                     return super.onAddMediaItems(mediaSession, controller, mediaItems)
