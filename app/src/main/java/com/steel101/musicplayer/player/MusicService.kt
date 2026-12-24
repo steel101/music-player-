@@ -602,6 +602,13 @@ class MusicService : MediaLibraryService() {
                 startIndex: Int,
                 startPositionMs: Long
             ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                val shouldPassThrough = controller.packageName == packageName ||
+                    mediaItems.any { it.localConfiguration?.uri != null || !it.mediaId.startsWith("SONG_") }
+
+                if (shouldPassThrough) {
+                    return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+                }
+
                 val firstItem = mediaItems.firstOrNull()
                 val tappedSongId = firstItem?.mediaId?.let { mediaId ->
                     if (mediaId.startsWith("SONG_")) {
@@ -646,6 +653,13 @@ class MusicService : MediaLibraryService() {
                 controller: MediaSession.ControllerInfo,
                 mediaItems: List<androidx.media3.common.MediaItem>
             ): ListenableFuture<List<androidx.media3.common.MediaItem>> {
+                val shouldPassThrough = controller.packageName == packageName ||
+                    mediaItems.any { it.localConfiguration?.uri != null || !it.mediaId.startsWith("SONG_") }
+
+                if (shouldPassThrough) {
+                    return super.onAddMediaItems(mediaSession, controller, mediaItems)
+                }
+
                 val repository = (application as MusicApplication).repository
                 val settableFuture = com.google.common.util.concurrent.SettableFuture.create<List<androidx.media3.common.MediaItem>>()
                 scope.launch {
