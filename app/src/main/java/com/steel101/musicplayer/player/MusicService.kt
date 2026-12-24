@@ -270,7 +270,8 @@ class MusicService : MediaLibraryService() {
 
         val libraryCallback = object : MediaLibrarySession.Callback {
             override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-                val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                val connectionResult = super.onConnect(session, controller)
+                val sessionCommands = connectionResult.availableSessionCommands.buildUpon()
                     .add(SessionCommand("SET_EQ_ENABLED", Bundle.EMPTY))
                     .add(SessionCommand("SET_EQ_BAND", Bundle.EMPTY))
                     .add(SessionCommand("SET_BASS_BOOST", Bundle.EMPTY))
@@ -288,6 +289,7 @@ class MusicService : MediaLibraryService() {
                 
                 return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailableSessionCommands(sessionCommands)
+                    .setAvailablePlayerCommands(connectionResult.availablePlayerCommands)
                     .build()
             }
 
