@@ -1617,6 +1617,7 @@ class MusicViewModel(
                         val extras = Bundle().apply {
                             putLong("duration", videoItem.duration * 1000L)
                             putBoolean("is_video", true)
+                            streamData.audioUrl?.let { putString("audio_url", it) }
                             if (song.id != -1L) {
                                 putString("original_local_id", song.id.toString())
                             } else {
@@ -2629,6 +2630,7 @@ class MusicViewModel(
 
     private data class ResolvedStream(
         val url: String,
+        val audioUrl: String? = null,
         val artworkUrl: String?,
         val mimeType: String? = null
     )
@@ -2645,20 +2647,27 @@ class MusicViewModel(
                     .filter { it.format?.suffix?.contains("mp4") == true }
                     .maxByOrNull { it.bitrate }
                     ?: streamExtractor.videoStreams.maxByOrNull { it.bitrate }
+
+                val audioStream = streamExtractor.audioStreams
+                    .filter { it.format?.suffix?.contains("m4a") == true }
+                    .maxByOrNull { it.bitrate }
+                    ?: streamExtractor.audioStreams.maxByOrNull { it.bitrate }
                 
                 if (videoStream?.url != null) {
-                    ResolvedStream(videoStream.url!!, artworkUrl)
+                    ResolvedStream(
+                        url = videoStream.url!!,
+                        audioUrl = audioStream?.url,
+                        artworkUrl = artworkUrl,
+                        mimeType = videoStream.format?.mimeType
+                    )
                 } else {
-                    // YouTube often returns only separate video-only and audio-only streams now,
-                    // so streamExtractor.videoStreams can be empty. The HLS manifest contains
-                    // both video and audio, and ExoPlayer plays the separate audio rendition.
                     val hlsUrl = try { streamExtractor.hlsUrl } catch (e: Exception) { null }
                     if (!hlsUrl.isNullOrEmpty()) {
-                        ResolvedStream(hlsUrl, artworkUrl, MimeTypes.APPLICATION_M3U8)
+                        ResolvedStream(hlsUrl, null, artworkUrl, MimeTypes.APPLICATION_M3U8)
                     } else {
-                        val audioStream = streamExtractor.audioStreams.maxByOrNull { it.bitrate }
-                        if (audioStream?.url != null) {
-                            ResolvedStream(audioStream.url!!, artworkUrl)
+                        val audioStreamOnly = streamExtractor.audioStreams.maxByOrNull { it.bitrate }
+                        if (audioStreamOnly?.url != null) {
+                            ResolvedStream(audioStreamOnly.url!!, null, artworkUrl)
                         } else null
                     }
                 }
@@ -2669,11 +2678,11 @@ class MusicViewModel(
                     ?: streamExtractor.audioStreams.maxByOrNull { it.bitrate }
                 
                 if (audioStream?.url != null) {
-                    ResolvedStream(audioStream.url!!, artworkUrl)
+                    ResolvedStream(url = audioStream.url!!, artworkUrl = artworkUrl)
                 } else {
                     val fallbackStream = streamExtractor.videoStreams.minByOrNull { it.bitrate }
                     if (fallbackStream?.url != null) {
-                        ResolvedStream(fallbackStream.url!!, artworkUrl)
+                        ResolvedStream(url = fallbackStream.url!!, artworkUrl = artworkUrl)
                     } else null
                 }
             }

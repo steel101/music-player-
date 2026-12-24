@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Intent
+import android.net.Uri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
@@ -70,7 +71,7 @@ class MusicService : MediaLibraryService() {
 
     private fun initAudioEffects(audioSessionId: Int) {
         if (audioSessionId == C.AUDIO_SESSION_ID_UNSET) return
-        
+
         equalizer?.release()
         bassBoost?.release()
         virtualizer?.release()
@@ -97,19 +98,19 @@ class MusicService : MediaLibraryService() {
                 true
             ).setPreferredFrameDuration(10.0f)
             .build()
-            
+
             equalizer = Equalizer(100, audioSessionId)
             bassBoost = BassBoost(100, audioSessionId)
             virtualizer = Virtualizer(100, audioSessionId)
             presetReverb = PresetReverb(100, audioSessionId)
-            
+
             dynamicsProcessing = DynamicsProcessing(100, audioSessionId, config)
             try {
                 dynamicsProcessing?.setLimiterAllChannelsTo(limiter)
             } catch (e: Exception) { Log.e("MusicService", "Limiter config failed", e) }
-            
+
             applyAllSettings()
-            
+
             Log.d("MusicService", "Audio effects re-initialized with high priority for session: $audioSessionId")
         } catch (e: Exception) {
             Log.e("MusicService", "Failed to initialize audio effects", e)
@@ -135,7 +136,7 @@ class MusicService : MediaLibraryService() {
         try { bassBoost?.setStrength(bassBoostStrength.toShort()) } catch (e: Exception) {}
         try { virtualizer?.setStrength(virtualizerStrength.toShort()) } catch (e: Exception) {}
         try { presetReverb?.setPreset(reverbPreset.toShort()) } catch (e: Exception) {}
-        
+
         equalizer?.enabled = isEqEnabled
         bassBoost?.enabled = isEqEnabled
         virtualizer?.enabled = isEqEnabled
@@ -162,12 +163,12 @@ class MusicService : MediaLibraryService() {
             exoPlayer.volume = targetVolume * baseVolume
             return
         }
-        
+
         volumeJob = scope.launch {
             val baseVolume = if (isReplayGainEnabled && currentTrackGain != 0f) {
                 Math.pow(10.0, (currentTrackGain / 20.0)).toFloat().coerceIn(0.1f, 2.0f)
             } else 1.0f
-            
+
             val adjustedTarget = targetVolume * baseVolume
             val startVolume = exoPlayer.volume
             val steps = 12
@@ -177,26 +178,15 @@ class MusicService : MediaLibraryService() {
             for (i in 1..steps) {
                 try {
                     exoPlayer.volume = startVolume + (volumeStep * i)
-                } catch (e: Exception) { break }
-                delay(delayStep)
+                    delay(delayStep)
+                } catch (e: Exception) {
+                    break
+                }
             }
             try {
                 exoPlayer.volume = adjustedTarget
             } catch (e: Exception) {}
         }
-    }
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            MusicWidgetProvider.ACTION_PLAY_PAUSE -> if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-            MusicWidgetProvider.ACTION_NEXT -> exoPlayer.seekToNext()
-            MusicWidgetProvider.ACTION_PREV -> exoPlayer.seekToPrevious()
-        }
-        return super.onStartCommand(intent, flags, startId)
-    }
-
-    override fun onBind(intent: Intent?): android.os.IBinder? {
-        return super.onBind(intent)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
@@ -216,7 +206,36 @@ class MusicService : MediaLibraryService() {
         val renderersFactory = DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
 
+        val defaultMediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(this)
+        val customMediaSourceFactory = object : androidx.media3.exoplayer.source.MediaSource.Factory {
+            override fun setDrmSessionManagerProvider(drmSessionManagerProvider: androidx.media3.exoplayer.drm.DrmSessionManagerProvider): androidx.media3.exoplayer.source.MediaSource.Factory {
+                defaultMediaSourceFactory.setDrmSessionManagerProvider(drmSessionManagerProvider)
+                return this
+            }
+
+            override fun setLoadErrorHandlingPolicy(loadErrorHandlingPolicy: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy): androidx.media3.exoplayer.source.MediaSource.Factory {
+                defaultMediaSourceFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                return this
+            }
+
+            override fun getSupportedTypes(): IntArray {
+                return defaultMediaSourceFactory.supportedTypes
+            }
+
+            override fun createMediaSource(mediaItem: androidx.media3.common.MediaItem): androidx.media3.exoplayer.source.MediaSource {
+                val audioUrl = mediaItem.mediaMetadata.extras?.getString("audio_url")
+                if (audioUrl != null) {
+                    val videoSource = defaultMediaSourceFactory.createMediaSource(mediaItem)
+                    val audioMediaItem = mediaItem.buildUpon().setUri(Uri.parse(audioUrl)).build()
+                    val audioSource = defaultMediaSourceFactory.createMediaSource(audioMediaItem)
+                    return androidx.media3.exoplayer.source.MergingMediaSource(videoSource, audioSource)
+                }
+                return defaultMediaSourceFactory.createMediaSource(mediaItem)
+            }
+        }
+
         exoPlayer = ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(customMediaSourceFactory)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -268,9 +287,12 @@ class MusicService : MediaLibraryService() {
             PendingIntent.FLAG_IMMUTABLE
         )
 
+        val repository = (application as MusicApplication).repository
+
         val libraryCallback = object : MediaLibrarySession.Callback {
             override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-                val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                val connectionResult = super.onConnect(session, controller)
+                val sessionCommands = connectionResult.availableSessionCommands.buildUpon()
                     .add(SessionCommand("SET_EQ_ENABLED", Bundle.EMPTY))
                     .add(SessionCommand("SET_EQ_BAND", Bundle.EMPTY))
                     .add(SessionCommand("SET_BASS_BOOST", Bundle.EMPTY))
@@ -285,9 +307,10 @@ class MusicService : MediaLibraryService() {
                     .add(SessionCommand("SET_PLAYBACK_PITCH", Bundle.EMPTY))
                     .add(SessionCommand("GET_AUDIO_SESSION_ID", Bundle.EMPTY))
                     .build()
-                
+
                 return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailableSessionCommands(sessionCommands)
+                    .setAvailablePlayerCommands(connectionResult.availablePlayerCommands)
                     .build()
             }
 
@@ -311,17 +334,15 @@ class MusicService : MediaLibraryService() {
 
             override fun onGetChildren(
                 session: MediaLibrarySession,
-                controller: MediaSession.ControllerInfo,
+                browser: MediaSession.ControllerInfo,
                 parentId: String,
                 page: Int,
                 pageSize: Int,
                 params: LibraryParams?
             ): ListenableFuture<LibraryResult<ImmutableList<androidx.media3.common.MediaItem>>> {
-                val repository = (application as MusicApplication).repository
-                
-                return when (parentId) {
+                when (parentId) {
                     "ROOT" -> {
-                        val rootChildren = ImmutableList.of(
+                        val items = ImmutableList.of(
                             androidx.media3.common.MediaItem.Builder()
                                 .setMediaId("ALL_SONGS")
                                 .setMediaMetadata(
@@ -373,7 +394,7 @@ class MusicService : MediaLibraryService() {
                                         .build()
                                 ).build()
                         )
-                        Futures.immediateFuture(LibraryResult.ofItemList(rootChildren, params))
+                        return Futures.immediateFuture(LibraryResult.ofItemList(items, params))
                     }
                     "ALL_SONGS" -> {
                         val settableFuture = com.google.common.util.concurrent.SettableFuture.create<LibraryResult<ImmutableList<androidx.media3.common.MediaItem>>>()
@@ -397,7 +418,7 @@ class MusicService : MediaLibraryService() {
                             }
                             settableFuture.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
                         }
-                        settableFuture
+                        return settableFuture
                     }
                     "ARTISTS" -> {
                         val settableFuture = com.google.common.util.concurrent.SettableFuture.create<LibraryResult<ImmutableList<androidx.media3.common.MediaItem>>>()
@@ -418,28 +439,7 @@ class MusicService : MediaLibraryService() {
                             }
                             settableFuture.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
                         }
-                        settableFuture
-                    }
-                    "GENRES" -> {
-                        val settableFuture = com.google.common.util.concurrent.SettableFuture.create<LibraryResult<ImmutableList<androidx.media3.common.MediaItem>>>()
-                        scope.launch {
-                            val songs = repository.getSongs()
-                            val genres = songs.mapNotNull { it.genre }.distinct().sorted()
-                            val items = genres.map { genre ->
-                                androidx.media3.common.MediaItem.Builder()
-                                    .setMediaId("GENRE_$genre")
-                                    .setMediaMetadata(
-                                        androidx.media3.common.MediaMetadata.Builder()
-                                            .setTitle(genre)
-                                            .setIsBrowsable(true)
-                                            .setIsPlayable(false)
-                                            .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
-                                            .build()
-                                    ).build()
-                            }
-                            settableFuture.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
-                        }
-                        settableFuture
+                        return settableFuture
                     }
                     "ALBUMS" -> {
                         val settableFuture = com.google.common.util.concurrent.SettableFuture.create<LibraryResult<ImmutableList<androidx.media3.common.MediaItem>>>()
@@ -460,7 +460,28 @@ class MusicService : MediaLibraryService() {
                             }
                             settableFuture.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
                         }
-                        settableFuture
+                        return settableFuture
+                    }
+                    "GENRES" -> {
+                        val settableFuture = com.google.common.util.concurrent.SettableFuture.create<LibraryResult<ImmutableList<androidx.media3.common.MediaItem>>>()
+                        scope.launch {
+                            val songs = repository.getSongs()
+                            val genres = songs.map { it.genre ?: "Unknown" }.distinct().sorted()
+                            val items = genres.map { genre ->
+                                androidx.media3.common.MediaItem.Builder()
+                                    .setMediaId("GENRE_$genre")
+                                    .setMediaMetadata(
+                                        androidx.media3.common.MediaMetadata.Builder()
+                                            .setTitle(genre)
+                                            .setIsBrowsable(true)
+                                            .setIsPlayable(false)
+                                            .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
+                                            .build()
+                                    ).build()
+                            }
+                            settableFuture.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
+                        }
+                        return settableFuture
                     }
                     "PLAYLISTS" -> {
                         val settableFuture = com.google.common.util.concurrent.SettableFuture.create<LibraryResult<ImmutableList<androidx.media3.common.MediaItem>>>()
@@ -480,7 +501,7 @@ class MusicService : MediaLibraryService() {
                             }
                             settableFuture.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
                         }
-                        settableFuture
+                        return settableFuture
                     }
                     else -> {
                         if (parentId.startsWith("ARTIST_")) {
@@ -505,7 +526,7 @@ class MusicService : MediaLibraryService() {
                                 }
                                 settableFuture.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
                             }
-                            settableFuture
+                            return settableFuture
                         } else if (parentId.startsWith("ALBUM_")) {
                             val album = parentId.removePrefix("ALBUM_")
                             val settableFuture = com.google.common.util.concurrent.SettableFuture.create<LibraryResult<ImmutableList<androidx.media3.common.MediaItem>>>()
@@ -528,12 +549,12 @@ class MusicService : MediaLibraryService() {
                                 }
                                 settableFuture.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
                             }
-                            settableFuture
+                            return settableFuture
                         } else if (parentId.startsWith("GENRE_")) {
                             val genre = parentId.removePrefix("GENRE_")
                             val settableFuture = com.google.common.util.concurrent.SettableFuture.create<LibraryResult<ImmutableList<androidx.media3.common.MediaItem>>>()
                             scope.launch {
-                                val songs = repository.getSongs().filter { it.genre == genre }
+                                val songs = repository.getSongs().filter { (it.genre ?: "Unknown") == genre }
                                 val items = songs.map { song ->
                                     androidx.media3.common.MediaItem.Builder()
                                         .setMediaId("SONG_${song.id}")
@@ -551,7 +572,7 @@ class MusicService : MediaLibraryService() {
                                 }
                                 settableFuture.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
                             }
-                            settableFuture
+                            return settableFuture
                         } else if (parentId.startsWith("PLAYLIST_")) {
                             val playlistId = parentId.removePrefix("PLAYLIST_").toLongOrNull() ?: -1L
                             val settableFuture = com.google.common.util.concurrent.SettableFuture.create<LibraryResult<ImmutableList<androidx.media3.common.MediaItem>>>()
@@ -575,9 +596,9 @@ class MusicService : MediaLibraryService() {
                                 }
                                 settableFuture.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
                             }
-                            settableFuture
+                            return settableFuture
                         } else {
-                            Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.of(), params))
+                            return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.of(), params))
                         }
                     }
                 }
@@ -607,7 +628,6 @@ class MusicService : MediaLibraryService() {
                 }
 
                 if (mediaItems.size == 1 && tappedSongId != null) {
-                    val repository = (application as MusicApplication).repository
                     val settableFuture = com.google.common.util.concurrent.SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
                     scope.launch {
                         val songs = repository.getSongs()
@@ -648,7 +668,6 @@ class MusicService : MediaLibraryService() {
                     return super.onAddMediaItems(mediaSession, controller, mediaItems)
                 }
 
-                val repository = (application as MusicApplication).repository
                 val settableFuture = com.google.common.util.concurrent.SettableFuture.create<List<androidx.media3.common.MediaItem>>()
                 scope.launch {
                     val allSongs = repository.getSongs()
@@ -776,7 +795,7 @@ class MusicService : MediaLibraryService() {
         mediaLibrarySession = MediaLibrarySession.Builder(this, exoPlayer, libraryCallback)
             .setSessionActivity(sessionActivityPendingIntent)
             .build()
-        
+
         setupVolumeMemory()
     }
 
@@ -807,7 +826,7 @@ class MusicService : MediaLibraryService() {
                 val sharedPrefs = getSharedPreferences("music_player_prefs", Context.MODE_PRIVATE)
                 sharedPrefs.edit().putFloat("volume_$oldId", exoPlayer.volume).apply()
             }
-            
+
             currentDeviceId = deviceId
             val sharedPrefs = getSharedPreferences("music_player_prefs", Context.MODE_PRIVATE)
             val savedVolume = sharedPrefs.getFloat("volume_$deviceId", 1.0f)
@@ -820,7 +839,7 @@ class MusicService : MediaLibraryService() {
         val componentName = ComponentName(this, MusicWidgetProvider::class.java)
         val appWidgetIds = appWidgetManager.getAppWidgetIds(componentName)
         val currentMediaItem = exoPlayer.currentMediaItem
-        
+
         scope.launch {
             val artworkUri = currentMediaItem?.mediaMetadata?.artworkUri
             val bitmap = if (artworkUri != null) {
