@@ -195,6 +195,10 @@ class MusicService : MediaLibraryService() {
         return super.onStartCommand(intent, flags, startId)
     }
 
+    override fun onBind(intent: Intent?): android.os.IBinder? {
+        return super.onBind(intent)
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
         return mediaLibrarySession
     }
@@ -292,18 +296,17 @@ class MusicService : MediaLibraryService() {
                 browser: MediaSession.ControllerInfo,
                 params: LibraryParams?
             ): ListenableFuture<LibraryResult<androidx.media3.common.MediaItem>> {
-                val rootMediaItem = androidx.media3.common.MediaItem.Builder()
-                    .setMediaId("ROOT")
-                    .setMediaMetadata(
-                        androidx.media3.common.MediaMetadata.Builder()
-                            .setTitle("Music Player")
-                            .setIsBrowsable(true)
-                            .setIsPlayable(false)
-                            .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
-                            .build()
-                    )
+                val rootMetadata = androidx.media3.common.MediaMetadata.Builder()
+                    .setTitle("Music Player")
+                    .setIsBrowsable(true)
+                    .setIsPlayable(false)
+                    .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
                     .build()
-                return Futures.immediateFuture(LibraryResult.ofItem(rootMediaItem, params))
+                val rootItem = androidx.media3.common.MediaItem.Builder()
+                    .setMediaId("ROOT")
+                    .setMediaMetadata(rootMetadata)
+                    .build()
+                return Futures.immediateFuture(LibraryResult.ofItem(rootItem, params))
             }
 
             override fun onGetChildren(
