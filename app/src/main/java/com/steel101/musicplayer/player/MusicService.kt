@@ -13,6 +13,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.CommandButton
 import com.steel101.musicplayer.widget.MusicWidgetProvider
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -42,9 +43,13 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.steel101.musicplayer.MusicApplication
 import com.steel101.musicplayer.data.Song
+import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
 @kotlin.OptIn(UnstableApi::class)
 class MusicService : MediaLibraryService() {
+
+    private val ACTION_START_RADIO = SessionCommand("ACTION_START_RADIO", Bundle.EMPTY)
 
     private var mediaLibrarySession: MediaLibrarySession? = null
     private lateinit var exoPlayer: ExoPlayer
@@ -195,6 +200,79 @@ class MusicService : MediaLibraryService() {
 
     private var crossfadeDurationMs: Long = 2000
 
+    private fun startRadioForCurrentTrack() {
+        val currentItem = exoPlayer.currentMediaItem
+        val title = currentItem?.mediaMetadata?.title?.toString() ?: "Unknown"
+        val artist = currentItem?.mediaMetadata?.artist?.toString() ?: "Unknown"
+
+        scope.launch(Dispatchers.IO) {
+            try {
+                val query = "$title $artist"
+                val youtube = ServiceList.YouTube
+                val searchExtractor = youtube.getSearchExtractor(query)
+                searchExtractor.fetchPage()
+                val result = searchExtractor.initialPage.items.filterIsInstance<StreamInfoItem>().firstOrNull()
+                val radioTargetUrl = result?.url ?: currentItem?.localConfiguration?.uri?.toString()
+
+                if (radioTargetUrl != null) {
+                    val streamExtractor = youtube.getStreamExtractor(radioTargetUrl)
+                    streamExtractor.fetchPage()
+
+                    val itemsToProcess = mutableListOf<StreamInfoItem>()
+                    if (result != null) {
+                        itemsToProcess.add(result)
+                    }
+                    streamExtractor.relatedItems?.items?.filterIsInstance<StreamInfoItem>()?.let {
+                        itemsToProcess.addAll(it.take(15))
+                    }
+
+                    val mediaItems = mutableListOf<androidx.media3.common.MediaItem>()
+                    for (item in itemsToProcess) {
+                        try {
+                            val se = youtube.getStreamExtractor(item.url)
+                            se.fetchPage()
+                            val artworkUrl = se.thumbnails?.firstOrNull()?.url
+                            val audioStream = se.audioStreams
+                                .maxByOrNull { it.bitrate }
+                            val streamUrl = audioStream?.url ?: se.videoStreams.minByOrNull { it.bitrate }?.url
+
+                            if (streamUrl != null) {
+                                val metadata = androidx.media3.common.MediaMetadata.Builder()
+                                    .setTitle(item.name)
+                                    .setArtist(item.uploaderName)
+                                    .setArtworkUri(artworkUrl?.let { Uri.parse(it) } ?: item.thumbnails?.firstOrNull()?.url?.let { Uri.parse(it) })
+                                    .setIsBrowsable(false)
+                                    .setIsPlayable(true)
+                                    .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC)
+                                    .build()
+
+                                val mediaItem = androidx.media3.common.MediaItem.Builder()
+                                    .setMediaId("yt_radio_${item.url.hashCode()}")
+                                    .setUri(Uri.parse(streamUrl))
+                                    .setMediaMetadata(metadata)
+                                    .build()
+
+                                mediaItems.add(mediaItem)
+                            }
+                        } catch (e: Exception) {
+                            Log.e("MusicService", "Error resolving radio item ${item.name}", e)
+                        }
+                    }
+
+                    if (mediaItems.isNotEmpty()) {
+                        withContext(Dispatchers.Main) {
+                            exoPlayer.setMediaItems(mediaItems)
+                            exoPlayer.prepare()
+                            exoPlayer.play()
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("MusicService", "Failed to start radio from Android Auto", e)
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
 
@@ -293,6 +371,7 @@ class MusicService : MediaLibraryService() {
             override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
                 val connectionResult = super.onConnect(session, controller)
                 val sessionCommands = connectionResult.availableSessionCommands.buildUpon()
+                    .add(ACTION_START_RADIO)
                     .add(SessionCommand("SET_EQ_ENABLED", Bundle.EMPTY))
                     .add(SessionCommand("SET_EQ_BAND", Bundle.EMPTY))
                     .add(SessionCommand("SET_BASS_BOOST", Bundle.EMPTY))
@@ -708,6 +787,9 @@ class MusicService : MediaLibraryService() {
                 args: Bundle
             ): ListenableFuture<SessionResult> {
                 when (customCommand.customAction) {
+                    "ACTION_START_RADIO" -> {
+                        startRadioForCurrentTrack()
+                    }
                     "SET_EQ_ENABLED" -> {
                         isEqEnabled = args.getBoolean("enabled")
                         applyAllSettings()
@@ -795,6 +877,14 @@ class MusicService : MediaLibraryService() {
         mediaLibrarySession = MediaLibrarySession.Builder(this, exoPlayer, libraryCallback)
             .setSessionActivity(sessionActivityPendingIntent)
             .build()
+
+        val radioButton = CommandButton.Builder()
+            .setDisplayName("Start Radio")
+            .setIconResId(com.steel101.musicplayer.R.drawable.ic_radio)
+            .setSessionCommand(ACTION_START_RADIO)
+            .setEnabled(true)
+            .build()
+        mediaLibrarySession?.setCustomLayout(listOf(radioButton))
 
         setupVolumeMemory()
     }
