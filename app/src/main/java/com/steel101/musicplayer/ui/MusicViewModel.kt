@@ -2649,17 +2649,23 @@ class MusicViewModel(
                 if (videoStream?.url != null) {
                     ResolvedStream(videoStream.url!!, artworkUrl)
                 } else {
-                    // YouTube often returns only separate video-only and audio-only streams now,
-                    // so streamExtractor.videoStreams can be empty. The HLS manifest contains
-                    // both video and audio, and ExoPlayer plays the separate audio rendition.
                     val hlsUrl = try { streamExtractor.hlsUrl } catch (e: Exception) { null }
                     if (!hlsUrl.isNullOrEmpty()) {
                         ResolvedStream(hlsUrl, artworkUrl, MimeTypes.APPLICATION_M3U8)
                     } else {
-                        val audioStream = streamExtractor.audioStreams.maxByOrNull { it.bitrate }
-                        if (audioStream?.url != null) {
-                            ResolvedStream(audioStream.url!!, artworkUrl)
-                        } else null
+                        val videoOnlyStream = streamExtractor.videoOnlyStreams
+                            .filter { it.url != null && (it.format?.suffix?.contains("mp4") == true || it.codec?.contains("avc", ignoreCase = true) == true) }
+                            .maxByOrNull { it.bitrate }
+                            ?: streamExtractor.videoOnlyStreams.filter { it.url != null }.maxByOrNull { it.bitrate }
+                        
+                        if (videoOnlyStream?.url != null) {
+                            ResolvedStream(videoOnlyStream.url!!, artworkUrl)
+                        } else {
+                            val audioStream = streamExtractor.audioStreams.maxByOrNull { it.bitrate }
+                            if (audioStream?.url != null) {
+                                ResolvedStream(audioStream.url!!, artworkUrl)
+                            } else null
+                        }
                     }
                 }
             } else {
@@ -2672,6 +2678,7 @@ class MusicViewModel(
                     ResolvedStream(audioStream.url!!, artworkUrl)
                 } else {
                     val fallbackStream = streamExtractor.videoStreams.minByOrNull { it.bitrate }
+                        ?: streamExtractor.videoOnlyStreams.minByOrNull { it.bitrate }
                     if (fallbackStream?.url != null) {
                         ResolvedStream(fallbackStream.url!!, artworkUrl)
                     } else null
