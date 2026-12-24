@@ -429,6 +429,26 @@ class MusicService : MediaLibraryService() {
                         }
                         settableFuture
                     }
+                    "ALBUMS" -> {
+                        val settableFuture = com.google.common.util.concurrent.SettableFuture.create<LibraryResult<ImmutableList<androidx.media3.common.MediaItem>>>()
+                        scope.launch {
+                            val songs = repository.getSongs()
+                            val albums = songs.map { it.album }.distinct().sorted()
+                            val items = albums.map { album ->
+                                androidx.media3.common.MediaItem.Builder()
+                                    .setMediaId("ALBUM_$album")
+                                    .setMediaMetadata(
+                                        androidx.media3.common.MediaMetadata.Builder()
+                                            .setTitle(album)
+                                            .setIsBrowsable(true)
+                                            .setIsPlayable(false)
+                                            .build()
+                                    ).build()
+                            }
+                            settableFuture.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
+                        }
+                        settableFuture
+                    }
                     "PLAYLISTS" -> {
                         val settableFuture = com.google.common.util.concurrent.SettableFuture.create<LibraryResult<ImmutableList<androidx.media3.common.MediaItem>>>()
                         scope.launch {
@@ -454,6 +474,28 @@ class MusicService : MediaLibraryService() {
                             val settableFuture = com.google.common.util.concurrent.SettableFuture.create<LibraryResult<ImmutableList<androidx.media3.common.MediaItem>>>()
                             scope.launch {
                                 val songs = repository.getSongs().filter { it.artist == artist }
+                                val items = songs.map { song ->
+                                    androidx.media3.common.MediaItem.Builder()
+                                        .setMediaId("SONG_${song.id}")
+                                        .setUri(song.uri)
+                                        .setMediaMetadata(
+                                            androidx.media3.common.MediaMetadata.Builder()
+                                                .setTitle(song.title)
+                                                .setArtist(song.artist)
+                                                .setAlbumTitle(song.album)
+                                                .setIsBrowsable(false)
+                                                .setIsPlayable(true)
+                                                .build()
+                                        ).build()
+                                }
+                                settableFuture.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
+                            }
+                            settableFuture
+                        } else if (parentId.startsWith("ALBUM_")) {
+                            val album = parentId.removePrefix("ALBUM_")
+                            val settableFuture = com.google.common.util.concurrent.SettableFuture.create<LibraryResult<ImmutableList<androidx.media3.common.MediaItem>>>()
+                            scope.launch {
+                                val songs = repository.getSongs().filter { it.album == album }
                                 val items = songs.map { song ->
                                     androidx.media3.common.MediaItem.Builder()
                                         .setMediaId("SONG_${song.id}")
@@ -521,6 +563,44 @@ class MusicService : MediaLibraryService() {
                         }
                     }
                 }
+            }
+
+            override fun onAddMediaItems(
+                mediaSession: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                mediaItems: List<androidx.media3.common.MediaItem>
+            ): ListenableFuture<List<androidx.media3.common.MediaItem>> {
+                val repository = (application as MusicApplication).repository
+                val settableFuture = com.google.common.util.concurrent.SettableFuture.create<List<androidx.media3.common.MediaItem>>()
+                scope.launch {
+                    val allSongs = repository.getSongs()
+                    val updatedItems = mediaItems.map { item ->
+                        val songId = if (item.mediaId.startsWith("SONG_")) {
+                            item.mediaId.removePrefix("SONG_").toLongOrNull()
+                        } else {
+                            item.mediaId.toLongOrNull()
+                        }
+                        val song = songId?.let { id -> allSongs.find { it.id == id } }
+                        if (song != null && (item.localConfiguration?.uri == null || item.mediaMetadata.title == null)) {
+                            item.buildUpon()
+                                .setUri(song.uri)
+                                .setMediaMetadata(
+                                    androidx.media3.common.MediaMetadata.Builder()
+                                        .setTitle(song.title)
+                                        .setArtist(song.artist)
+                                        .setAlbumTitle(song.album)
+                                        .setIsBrowsable(false)
+                                        .setIsPlayable(true)
+                                        .build()
+                                )
+                                .build()
+                        } else {
+                            item
+                        }
+                    }
+                    settableFuture.set(updatedItems)
+                }
+                return settableFuture
             }
 
             override fun onCustomCommand(
@@ -707,12 +787,14 @@ class MusicService : MediaLibraryService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        mediaSession?.run {
-            player.stop()
-            player.release()
-            release()
-            mediaSession = null
+        if (!exoPlayer.isPlaying) {
+            mediaSession?.run {
+                player.stop()
+                player.release()
+                release()
+                mediaSession = null
+            }
+            stopSelf()
         }
-        stopSelf()
     }
 }
