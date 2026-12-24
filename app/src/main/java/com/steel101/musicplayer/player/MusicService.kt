@@ -585,6 +585,52 @@ class MusicService : MediaLibraryService() {
                 }
             }
 
+            override fun onSetMediaItems(
+                mediaSession: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                mediaItems: MutableList<androidx.media3.common.MediaItem>,
+                startIndex: Int,
+                startPositionMs: Long
+            ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                val firstItem = mediaItems.firstOrNull()
+                val tappedSongId = firstItem?.mediaId?.let { mediaId ->
+                    if (mediaId.startsWith("SONG_")) {
+                        mediaId.removePrefix("SONG_").toLongOrNull()
+                    } else {
+                        mediaId.toLongOrNull()
+                    }
+                }
+
+                if (mediaItems.size == 1 && tappedSongId != null) {
+                    val repository = (application as MusicApplication).repository
+                    val settableFuture = com.google.common.util.concurrent.SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+                    scope.launch {
+                        val songs = repository.getSongs()
+                        val resolvedAllSongs = songs.map { song ->
+                            androidx.media3.common.MediaItem.Builder()
+                                .setMediaId("SONG_${song.id}")
+                                .setUri(song.uri)
+                                .setMediaMetadata(
+                                    androidx.media3.common.MediaMetadata.Builder()
+                                        .setTitle(song.title)
+                                        .setArtist(song.artist)
+                                        .setAlbumTitle(song.album)
+                                        .setIsBrowsable(false)
+                                        .setIsPlayable(true)
+                                        .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC)
+                                        .build()
+                                )
+                                .build()
+                        }
+                        val tappedIndex = songs.indexOfFirst { it.id == tappedSongId }.let { if (it == -1) 0 else it }
+                        settableFuture.set(MediaSession.MediaItemsWithStartPosition(resolvedAllSongs, tappedIndex, 0L))
+                    }
+                    return settableFuture
+                }
+
+                return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+            }
+
             override fun onAddMediaItems(
                 mediaSession: MediaSession,
                 controller: MediaSession.ControllerInfo,
