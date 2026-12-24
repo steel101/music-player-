@@ -24,8 +24,8 @@ android {
         applicationId = "com.steel101.musicplayer"
         minSdk = 31
         targetSdk = 37
-        versionCode = 21
-        versionName = "1.0.21"
+        versionCode = 22
+        versionName = "1.0.22"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

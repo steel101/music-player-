@@ -45,7 +45,7 @@ import com.steel101.musicplayer.data.Song
 @kotlin.OptIn(UnstableApi::class)
 class MusicService : MediaLibraryService() {
 
-    private var mediaSession: MediaLibrarySession? = null
+    private var mediaLibrarySession: MediaLibrarySession? = null
     private lateinit var exoPlayer: ExoPlayer
 
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main + kotlinx.coroutines.SupervisorJob())
@@ -196,7 +196,7 @@ class MusicService : MediaLibraryService() {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
-        return mediaSession
+        return mediaLibrarySession
     }
 
     private var crossfadeDurationMs: Long = 2000
@@ -289,20 +289,20 @@ class MusicService : MediaLibraryService() {
 
             override fun onGetLibraryRoot(
                 session: MediaLibrarySession,
-                controller: MediaSession.ControllerInfo,
+                browser: MediaSession.ControllerInfo,
                 params: LibraryParams?
             ): ListenableFuture<LibraryResult<androidx.media3.common.MediaItem>> {
-                val rootItem = androidx.media3.common.MediaItem.Builder()
+                val rootMediaItem = androidx.media3.common.MediaItem.Builder()
                     .setMediaId("ROOT")
                     .setMediaMetadata(
                         androidx.media3.common.MediaMetadata.Builder()
+                            .setTitle("Music Player")
                             .setIsBrowsable(true)
                             .setIsPlayable(false)
-                            .setTitle("Music Library")
                             .build()
                     )
                     .build()
-                return Futures.immediateFuture(LibraryResult.ofItem(rootItem, params))
+                return Futures.immediateFuture(LibraryResult.ofItem(rootMediaItem, params))
             }
 
             override fun onGetChildren(
@@ -694,7 +694,7 @@ class MusicService : MediaLibraryService() {
             }
         }
 
-        mediaSession = MediaLibrarySession.Builder(this, exoPlayer, libraryCallback)
+        mediaLibrarySession = MediaLibrarySession.Builder(this, exoPlayer, libraryCallback)
             .setSessionActivity(sessionActivityPendingIntent)
             .build()
         
@@ -777,10 +777,10 @@ class MusicService : MediaLibraryService() {
     override fun onDestroy() {
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
-        mediaSession?.run {
+        mediaLibrarySession?.run {
             player.release()
             release()
-            mediaSession = null
+            mediaLibrarySession = null
         }
         super.onDestroy()
     }
@@ -788,11 +788,11 @@ class MusicService : MediaLibraryService() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         if (!exoPlayer.isPlaying) {
-            mediaSession?.run {
+            mediaLibrarySession?.run {
                 player.stop()
                 player.release()
                 release()
-                mediaSession = null
+                mediaLibrarySession = null
             }
             stopSelf()
         }
