@@ -299,6 +299,7 @@ class MusicService : MediaLibraryService() {
                             .setTitle("Music Player")
                             .setIsBrowsable(true)
                             .setIsPlayable(false)
+                            .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
                             .build()
                     )
                     .build()
@@ -325,6 +326,7 @@ class MusicService : MediaLibraryService() {
                                         .setTitle("All Songs")
                                         .setIsBrowsable(true)
                                         .setIsPlayable(false)
+                                        .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
                                         .build()
                                 ).build(),
                             androidx.media3.common.MediaItem.Builder()
@@ -334,6 +336,7 @@ class MusicService : MediaLibraryService() {
                                         .setTitle("Artists")
                                         .setIsBrowsable(true)
                                         .setIsPlayable(false)
+                                        .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS)
                                         .build()
                                 ).build(),
                             androidx.media3.common.MediaItem.Builder()
@@ -343,6 +346,7 @@ class MusicService : MediaLibraryService() {
                                         .setTitle("Albums")
                                         .setIsBrowsable(true)
                                         .setIsPlayable(false)
+                                        .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS)
                                         .build()
                                 ).build(),
                             androidx.media3.common.MediaItem.Builder()
@@ -352,6 +356,7 @@ class MusicService : MediaLibraryService() {
                                         .setTitle("Genres")
                                         .setIsBrowsable(true)
                                         .setIsPlayable(false)
+                                        .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_FOLDER_GENRES)
                                         .build()
                                 ).build(),
                             androidx.media3.common.MediaItem.Builder()
@@ -361,6 +366,7 @@ class MusicService : MediaLibraryService() {
                                         .setTitle("Playlists")
                                         .setIsBrowsable(true)
                                         .setIsPlayable(false)
+                                        .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
                                         .build()
                                 ).build()
                         )
@@ -381,6 +387,7 @@ class MusicService : MediaLibraryService() {
                                             .setAlbumTitle(song.album)
                                             .setIsBrowsable(false)
                                             .setIsPlayable(true)
+                                            .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC)
                                             .build()
                                     )
                                     .build()
@@ -402,6 +409,7 @@ class MusicService : MediaLibraryService() {
                                             .setTitle(artist)
                                             .setIsBrowsable(true)
                                             .setIsPlayable(false)
+                                            .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
                                             .build()
                                     ).build()
                             }
@@ -422,6 +430,7 @@ class MusicService : MediaLibraryService() {
                                             .setTitle(genre)
                                             .setIsBrowsable(true)
                                             .setIsPlayable(false)
+                                            .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
                                             .build()
                                     ).build()
                             }
@@ -442,6 +451,7 @@ class MusicService : MediaLibraryService() {
                                             .setTitle(album)
                                             .setIsBrowsable(true)
                                             .setIsPlayable(false)
+                                            .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
                                             .build()
                                     ).build()
                             }
@@ -461,6 +471,7 @@ class MusicService : MediaLibraryService() {
                                             .setTitle(playlist.name)
                                             .setIsBrowsable(true)
                                             .setIsPlayable(false)
+                                            .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
                                             .build()
                                     ).build()
                             }
@@ -485,6 +496,7 @@ class MusicService : MediaLibraryService() {
                                                 .setAlbumTitle(song.album)
                                                 .setIsBrowsable(false)
                                                 .setIsPlayable(true)
+                                                .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC)
                                                 .build()
                                         ).build()
                                 }
@@ -507,6 +519,7 @@ class MusicService : MediaLibraryService() {
                                                 .setAlbumTitle(song.album)
                                                 .setIsBrowsable(false)
                                                 .setIsPlayable(true)
+                                                .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC)
                                                 .build()
                                         ).build()
                                 }
@@ -529,6 +542,7 @@ class MusicService : MediaLibraryService() {
                                                 .setAlbumTitle(song.album)
                                                 .setIsBrowsable(false)
                                                 .setIsPlayable(true)
+                                                .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC)
                                                 .build()
                                         ).build()
                                 }
@@ -552,6 +566,7 @@ class MusicService : MediaLibraryService() {
                                                 .setAlbumTitle(song.album)
                                                 .setIsBrowsable(false)
                                                 .setIsPlayable(true)
+                                                .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC)
                                                 .build()
                                         ).build()
                                 }
@@ -591,6 +606,7 @@ class MusicService : MediaLibraryService() {
                                         .setAlbumTitle(song.album)
                                         .setIsBrowsable(false)
                                         .setIsPlayable(true)
+                                        .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC)
                                         .build()
                                 )
                                 .build()

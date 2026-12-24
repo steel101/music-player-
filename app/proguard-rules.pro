@@ -1,3 +1,5 @@
+-keep class androidx.media3.session.** { *; }
+-keep class androidx.media.** { *; }
 -dontwarn androidx.media3.**
 -keep class androidx.media3.exoplayer.hls.** { *; }
 -dontwarn okhttp3.**
