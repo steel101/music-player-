@@ -77,9 +77,6 @@ class MusicService : MediaLibraryService() {
     private var dynamicsProcessing: DynamicsProcessing? = null
     private var presetReverb: PresetReverb? = null
 
-    private var radioStreamItems: List<StreamInfoItem> = emptyList()
-    private var resolvedRadioIndex = 0
-
     private data class ResolvedStream(
         val url: String,
         val artworkUrl: String?,
@@ -309,77 +306,61 @@ class MusicService : MediaLibraryService() {
                 return
             }
 
-            radioStreamItems = itemsToProcess
-            resolvedRadioIndex = 0
+            val mediaItems = mutableListOf<androidx.media3.common.MediaItem>()
+            for ((index, item) in itemsToProcess.withIndex()) {
+                val watchUrl = if (item.url.startsWith("/")) "https://www.youtube.com${item.url}" else item.url
+                if (index == 0) {
+                    val resolved = resolveStreamUrl(watchUrl)
+                    if (resolved != null) {
+                        val trackMetadata = androidx.media3.common.MediaMetadata.Builder()
+                            .setTitle(item.name)
+                            .setArtist(item.uploaderName)
+                            .setArtworkUri(resolved.artworkUrl?.let { Uri.parse(it) } ?: item.thumbnails?.firstOrNull()?.url?.let { Uri.parse(it) })
+                            .setIsBrowsable(false)
+                            .setIsPlayable(true)
+                            .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC)
+                            .build()
 
-            val initialMediaItems = mutableListOf<androidx.media3.common.MediaItem>()
-            val initialBatch = itemsToProcess.take(2)
-            for (item in initialBatch) {
-                resolvedRadioIndex++
-                val resolved = resolveStreamUrl(item.url)
-                if (resolved != null) {
+                        val mediaItem = androidx.media3.common.MediaItem.Builder()
+                            .setMediaId("yt_radio_${item.url.hashCode()}")
+                            .setUri(Uri.parse(resolved.url))
+                            .apply { resolved.mimeType?.let { setMimeType(it) } }
+                            .setMediaMetadata(trackMetadata)
+                            .build()
+                        mediaItems.add(mediaItem)
+                    }
+                } else {
+                    val extras = Bundle().apply {
+                        putString("watch_url", watchUrl)
+                    }
                     val trackMetadata = androidx.media3.common.MediaMetadata.Builder()
                         .setTitle(item.name)
                         .setArtist(item.uploaderName)
-                        .setArtworkUri(resolved.artworkUrl?.let { Uri.parse(it) } ?: item.thumbnails?.firstOrNull()?.url?.let { Uri.parse(it) })
+                        .setArtworkUri(item.thumbnails?.firstOrNull()?.url?.let { Uri.parse(it) })
                         .setIsBrowsable(false)
                         .setIsPlayable(true)
                         .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC)
+                        .setExtras(extras)
                         .build()
 
                     val mediaItem = androidx.media3.common.MediaItem.Builder()
                         .setMediaId("yt_radio_${item.url.hashCode()}")
-                        .setUri(Uri.parse(resolved.url))
-                        .apply { resolved.mimeType?.let { setMimeType(it) } }
+                        .setUri(Uri.parse(watchUrl))
                         .setMediaMetadata(trackMetadata)
                         .build()
-
-                    initialMediaItems.add(mediaItem)
+                    mediaItems.add(mediaItem)
                 }
             }
 
-            if (initialMediaItems.isNotEmpty()) {
+            if (mediaItems.isNotEmpty()) {
                 withContext(Dispatchers.Main) {
-                    exoPlayer.setMediaItems(initialMediaItems)
+                    exoPlayer.setMediaItems(mediaItems)
                     exoPlayer.prepare()
                     exoPlayer.play()
                 }
             }
         } catch (e: Exception) {
             Log.e("MusicService", "Radio error", e)
-        }
-    }
-
-    private fun loadNextRadioItem() {
-        if (resolvedRadioIndex >= radioStreamItems.size) return
-        val item = radioStreamItems[resolvedRadioIndex++]
-        scope.launch(Dispatchers.IO) {
-            try {
-                val resolved = resolveStreamUrl(item.url)
-                if (resolved != null) {
-                    val trackMetadata = androidx.media3.common.MediaMetadata.Builder()
-                        .setTitle(item.name)
-                        .setArtist(item.uploaderName)
-                        .setArtworkUri(resolved.artworkUrl?.let { Uri.parse(it) } ?: item.thumbnails?.firstOrNull()?.url?.let { Uri.parse(it) })
-                        .setIsBrowsable(false)
-                        .setIsPlayable(true)
-                        .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC)
-                        .build()
-
-                    val mediaItem = androidx.media3.common.MediaItem.Builder()
-                        .setMediaId("yt_radio_${item.url.hashCode()}")
-                        .setUri(Uri.parse(resolved.url))
-                        .apply { resolved.mimeType?.let { setMimeType(it) } }
-                        .setMediaMetadata(trackMetadata)
-                        .build()
-
-                    withContext(Dispatchers.Main) {
-                        exoPlayer.addMediaItem(mediaItem)
-                    }
-                }
-            } catch (e: Exception) {
-                Log.e("MusicService", "Error lazily resolving radio item ${item.name}", e)
-            }
         }
     }
 
@@ -435,14 +416,19 @@ class MusicService : MediaLibraryService() {
                 volume = 1.0f
             }
         
+        var consecutiveRadioErrors = 0
+
         exoPlayer.addListener(object : Player.Listener {
             override fun onMediaMetadataChanged(mediaMetadata: androidx.media3.common.MediaMetadata) {
                 updateWidget()
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 updateWidget()
-                if (isPlaying && equalizer == null) {
-                    initAudioEffects(exoPlayer.audioSessionId)
+                if (isPlaying) {
+                    consecutiveRadioErrors = 0
+                    if (equalizer == null) {
+                        initAudioEffects(exoPlayer.audioSessionId)
+                    }
                 }
             }
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
@@ -452,9 +438,48 @@ class MusicService : MediaLibraryService() {
                 } else {
                     applyReplayGain()
                 }
-                if (mediaItem?.mediaId?.startsWith("yt_radio_") == true) {
-                    if (exoPlayer.currentMediaItemIndex >= exoPlayer.mediaItemCount - 2) {
-                        loadNextRadioItem()
+
+                val watchUrl = mediaItem?.mediaMetadata?.extras?.getString("watch_url")
+                if (mediaItem?.mediaId?.startsWith("yt_radio_") == true && !watchUrl.isNullOrEmpty()) {
+                    val currentIndex = exoPlayer.currentMediaItemIndex
+                    scope.launch(Dispatchers.IO) {
+                        val resolved = resolveStreamUrl(watchUrl)
+                        if (resolved != null) {
+                            withContext(Dispatchers.Main) {
+                                if (currentIndex < exoPlayer.mediaItemCount && exoPlayer.getMediaItemAt(currentIndex).mediaId == mediaItem.mediaId) {
+                                    val updatedMetadata = mediaItem.mediaMetadata.buildUpon()
+                                        .setArtworkUri(resolved.artworkUrl?.let { Uri.parse(it) } ?: mediaItem.mediaMetadata.artworkUri)
+                                        .setExtras(Bundle(mediaItem.mediaMetadata.extras).apply { remove("watch_url") })
+                                        .build()
+
+                                    val updatedItem = mediaItem.buildUpon()
+                                        .setUri(Uri.parse(resolved.url))
+                                        .apply { resolved.mimeType?.let { setMimeType(it) } }
+                                        .setMediaMetadata(updatedMetadata)
+                                        .build()
+
+                                    exoPlayer.replaceMediaItem(currentIndex, updatedItem)
+                                    exoPlayer.prepare()
+                                    exoPlayer.play()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                Log.e("MusicService", "Player error encountered: ${error.message}", error)
+                val currentItem = exoPlayer.currentMediaItem
+                if (currentItem?.mediaId?.startsWith("yt_radio_") == true || exoPlayer.hasNextMediaItem()) {
+                    consecutiveRadioErrors++
+                    if (consecutiveRadioErrors <= 3 && exoPlayer.hasNextMediaItem()) {
+                        Log.w("MusicService", "Auto-skipping broken track due to error (attempt $consecutiveRadioErrors/3)")
+                        exoPlayer.seekToNextMediaItem()
+                        exoPlayer.prepare()
+                        exoPlayer.play()
+                    } else {
+                        Log.e("MusicService", "Max consecutive errors reached. Stopping playback.")
+                        consecutiveRadioErrors = 0
                     }
                 }
             }
