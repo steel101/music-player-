@@ -267,59 +267,82 @@ class MusicService : MediaLibraryService() {
 
     private suspend fun executeRadioFetch(title: String, artist: String) {
         try {
-            val query = "$title $artist"
             val youtube = ServiceList.YouTube
-            val searchExtractor = youtube.getSearchExtractor(query)
-            searchExtractor.fetchPage()
-            val result = searchExtractor.initialPage.items.filterIsInstance<StreamInfoItem>().firstOrNull()
-            val radioTargetUrl = result?.url ?: exoPlayer.currentMediaItem?.localConfiguration?.uri?.toString()
+            val queries = mutableListOf<String>()
+            queries.add("$title $artist")
+            if (artist.isNotBlank() && !artist.equals("Unknown", ignoreCase = true) && !artist.equals("Unknown Artist", ignoreCase = true)) {
+                queries.add("$artist top tracks")
+                queries.add(artist)
+            }
+            if (title.isNotBlank()) {
+                queries.add(title)
+            }
 
-            if (radioTargetUrl != null) {
-                val fullRadioUrl = if (radioTargetUrl.startsWith("/")) "https://www.youtube.com$radioTargetUrl" else radioTargetUrl
-                val streamExtractor = youtube.getStreamExtractor(fullRadioUrl)
-                streamExtractor.fetchPage()
+            val itemsToProcess = mutableListOf<StreamInfoItem>()
+            var result: StreamInfoItem?
 
-                val itemsToProcess = mutableListOf<StreamInfoItem>()
-                result?.let { itemsToProcess.add(it) }
-                streamExtractor.relatedItems?.items?.filterIsInstance<StreamInfoItem>()?.let {
-                    itemsToProcess.addAll(it)
-                }
+            for (query in queries) {
+                try {
+                    val searchExtractor = youtube.getSearchExtractor(query)
+                    searchExtractor.fetchPage()
+                    val candidates = searchExtractor.initialPage.items.filterIsInstance<StreamInfoItem>()
+                    result = candidates.firstOrNull()
+                    val radioTargetUrl = result?.url ?: continue
 
-                radioStreamItems = itemsToProcess
-                resolvedRadioIndex = 0
+                    val fullRadioUrl = if (radioTargetUrl.startsWith("/")) "https://www.youtube.com$radioTargetUrl" else radioTargetUrl
+                    val streamExtractor = youtube.getStreamExtractor(fullRadioUrl)
+                    streamExtractor.fetchPage()
 
-                val initialMediaItems = mutableListOf<androidx.media3.common.MediaItem>()
-                val initialBatch = itemsToProcess.take(2)
-                for (item in initialBatch) {
-                    resolvedRadioIndex++
-                    val resolved = resolveStreamUrl(item.url)
-                    if (resolved != null) {
-                        val trackMetadata = androidx.media3.common.MediaMetadata.Builder()
-                            .setTitle(item.name)
-                            .setArtist(item.uploaderName)
-                            .setArtworkUri(resolved.artworkUrl?.let { Uri.parse(it) } ?: item.thumbnails?.firstOrNull()?.url?.let { Uri.parse(it) })
-                            .setIsBrowsable(false)
-                            .setIsPlayable(true)
-                            .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC)
-                            .build()
-
-                        val mediaItem = androidx.media3.common.MediaItem.Builder()
-                            .setMediaId("yt_radio_${item.url.hashCode()}")
-                            .setUri(Uri.parse(resolved.url))
-                            .apply { resolved.mimeType?.let { setMimeType(it) } }
-                            .setMediaMetadata(trackMetadata)
-                            .build()
-
-                        initialMediaItems.add(mediaItem)
+                    result.let { itemsToProcess.add(it) }
+                    streamExtractor.relatedItems?.items?.filterIsInstance<StreamInfoItem>()?.let {
+                        itemsToProcess.addAll(it)
                     }
-                }
 
-                if (initialMediaItems.isNotEmpty()) {
-                    withContext(Dispatchers.Main) {
-                        exoPlayer.setMediaItems(initialMediaItems)
-                        exoPlayer.prepare()
-                        exoPlayer.play()
-                    }
+                    if (itemsToProcess.isNotEmpty()) break
+                } catch (e: Exception) {
+                    Log.e("MusicService", "Failed query: $query", e)
+                }
+            }
+
+            if (itemsToProcess.isEmpty()) {
+                Log.w("MusicService", "executeRadioFetch: No radio items found across all fallback queries for $title - $artist")
+                return
+            }
+
+            radioStreamItems = itemsToProcess
+            resolvedRadioIndex = 0
+
+            val initialMediaItems = mutableListOf<androidx.media3.common.MediaItem>()
+            val initialBatch = itemsToProcess.take(2)
+            for (item in initialBatch) {
+                resolvedRadioIndex++
+                val resolved = resolveStreamUrl(item.url)
+                if (resolved != null) {
+                    val trackMetadata = androidx.media3.common.MediaMetadata.Builder()
+                        .setTitle(item.name)
+                        .setArtist(item.uploaderName)
+                        .setArtworkUri(resolved.artworkUrl?.let { Uri.parse(it) } ?: item.thumbnails?.firstOrNull()?.url?.let { Uri.parse(it) })
+                        .setIsBrowsable(false)
+                        .setIsPlayable(true)
+                        .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC)
+                        .build()
+
+                    val mediaItem = androidx.media3.common.MediaItem.Builder()
+                        .setMediaId("yt_radio_${item.url.hashCode()}")
+                        .setUri(Uri.parse(resolved.url))
+                        .apply { resolved.mimeType?.let { setMimeType(it) } }
+                        .setMediaMetadata(trackMetadata)
+                        .build()
+
+                    initialMediaItems.add(mediaItem)
+                }
+            }
+
+            if (initialMediaItems.isNotEmpty()) {
+                withContext(Dispatchers.Main) {
+                    exoPlayer.setMediaItems(initialMediaItems)
+                    exoPlayer.prepare()
+                    exoPlayer.play()
                 }
             }
         } catch (e: Exception) {
