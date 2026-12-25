@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
         })[MusicViewModel::class.java]
 
         checkAndRequestPermissions()
+        handleSearchIntent(intent)
 
         setContent {
             val dominantColorVal = viewModel.dominantColor.value
@@ -153,6 +154,29 @@ class MainActivity : ComponentActivity() {
                     intent.action = Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION
                     startActivity(intent)
                 }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleSearchIntent(intent)
+    }
+
+    private fun handleSearchIntent(intent: Intent?) {
+        if (intent?.action == android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH ||
+            intent?.action == android.app.SearchManager.INTENT_ACTION_GLOBAL_SEARCH ||
+            intent?.action == Intent.ACTION_SEARCH) {
+            val query = intent.getStringExtra(android.app.SearchManager.QUERY)
+                ?: intent.getStringExtra(Intent.EXTRA_TEXT)
+                ?: intent.getStringExtra("query")
+            if (!query.isNullOrEmpty()) {
+                val serviceIntent = Intent(this, com.steel101.musicplayer.player.MusicService::class.java).apply {
+                    action = intent.action
+                    putExtra(android.app.SearchManager.QUERY, query)
+                }
+                ContextCompat.startForegroundService(this, serviceIntent)
             }
         }
     }
