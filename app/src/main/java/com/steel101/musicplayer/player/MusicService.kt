@@ -675,6 +675,8 @@ class MusicService : MediaLibraryService() {
                 val connectionResult = super.onConnect(session, controller)
                 val sessionCommands = connectionResult.availableSessionCommands.buildUpon()
                     .add(ACTION_START_RADIO)
+                    .add(SessionCommand(SessionCommand.COMMAND_CODE_LIBRARY_SEARCH))
+                    .add(SessionCommand(SessionCommand.COMMAND_CODE_LIBRARY_GET_SEARCH_RESULT))
                     .add(SessionCommand("SET_EQ_ENABLED", Bundle.EMPTY))
                     .add(SessionCommand("SET_EQ_BAND", Bundle.EMPTY))
                     .add(SessionCommand("SET_BASS_BOOST", Bundle.EMPTY))
