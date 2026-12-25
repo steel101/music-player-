@@ -236,12 +236,13 @@ class MusicService : MediaLibraryService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH ||
+        if (intent?.action == "ACTION_VOICE_SEARCH" ||
+            intent?.action == android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH ||
             intent?.action == android.app.SearchManager.INTENT_ACTION_GLOBAL_SEARCH ||
             intent?.action == Intent.ACTION_SEARCH) {
-            val query = intent.getStringExtra(android.app.SearchManager.QUERY)
+            val query = intent.getStringExtra("query")
+                ?: intent.getStringExtra(android.app.SearchManager.QUERY)
                 ?: intent.getStringExtra(Intent.EXTRA_TEXT)
-                ?: intent.getStringExtra("query")
             if (!query.isNullOrEmpty()) {
                 playFromSearchQuery(query)
             }

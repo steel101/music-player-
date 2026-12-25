@@ -173,8 +173,8 @@ class MainActivity : ComponentActivity() {
                 ?: intent.getStringExtra("query")
             if (!query.isNullOrEmpty()) {
                 val serviceIntent = Intent(this, com.steel101.musicplayer.player.MusicService::class.java).apply {
-                    action = intent.action
-                    putExtra(android.app.SearchManager.QUERY, query)
+                    action = "ACTION_VOICE_SEARCH"
+                    putExtra("query", query)
                 }
                 ContextCompat.startForegroundService(this, serviceIntent)
             }
