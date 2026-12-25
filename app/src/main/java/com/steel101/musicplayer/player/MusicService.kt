@@ -235,6 +235,20 @@ class MusicService : MediaLibraryService() {
         return mediaLibrarySession
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH ||
+            intent?.action == android.app.SearchManager.INTENT_ACTION_GLOBAL_SEARCH ||
+            intent?.action == Intent.ACTION_SEARCH) {
+            val query = intent.getStringExtra(android.app.SearchManager.QUERY)
+                ?: intent.getStringExtra(Intent.EXTRA_TEXT)
+                ?: intent.getStringExtra("query")
+            if (!query.isNullOrEmpty()) {
+                playFromSearchQuery(query)
+            }
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
     private var crossfadeDurationMs: Long = 2000
 
     private fun startRadioForCurrentTrack() {
@@ -265,6 +279,73 @@ class MusicService : MediaLibraryService() {
         Log.d("MusicService", "ACTION_START_RADIO triggered for: $title - $artist")
         scope.launch(Dispatchers.IO) {
             executeRadioFetch(title, artist, clearQueue = true)
+        }
+    }
+
+    private fun playFromSearchQuery(query: String) {
+        try {
+            NewPipe.init(AppDownloader(), Localization("US", "en"))
+        } catch (e: Exception) {}
+
+        scope.launch(Dispatchers.IO) {
+            try {
+                val repository = (application as MusicApplication).repository
+                val allSongs = repository.getSongs()
+                val lowerQuery = query.lowercase().trim()
+
+                val matchedSongs = allSongs.filter { song ->
+                    song.title.lowercase().contains(lowerQuery) ||
+                    song.artist.lowercase().contains(lowerQuery) ||
+                    song.album.lowercase().contains(lowerQuery)
+                }
+
+                if (matchedSongs.isNotEmpty()) {
+                    val mediaItems = matchedSongs.map { song ->
+                        androidx.media3.common.MediaItem.Builder()
+                            .setMediaId("SONG_${song.id}")
+                            .setUri(song.uri)
+                            .setMediaMetadata(
+                                androidx.media3.common.MediaMetadata.Builder()
+                                    .setTitle(song.title)
+                                    .setArtist(song.artist)
+                                    .setAlbumTitle(song.album)
+                                    .setIsBrowsable(false)
+                                    .setIsPlayable(true)
+                                    .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC)
+                                    .build()
+                            )
+                            .build()
+                    }
+
+                    withContext(Dispatchers.Main) {
+                        exoPlayer.setMediaItems(mediaItems)
+                        exoPlayer.prepare()
+                        exoPlayer.play()
+                    }
+
+                    val lastSong = matchedSongs.last()
+                    executeRadioFetch(lastSong.title, lastSong.artist, clearQueue = false)
+                } else {
+                    executeRadioFetchForQuery(query, clearQueue = true)
+                }
+            } catch (e: Exception) {
+                Log.e("MusicService", "Play from search error for query: $query", e)
+                executeRadioFetchForQuery(query, clearQueue = true)
+            }
+        }
+    }
+
+    private suspend fun executeRadioFetchForQuery(query: String, clearQueue: Boolean) {
+        try {
+            val youtube = ServiceList.YouTube
+            val searchExtractor = youtube.getSearchExtractor(query)
+            searchExtractor.fetchPage()
+            val result = searchExtractor.initialPage.items.filterIsInstance<StreamInfoItem>().firstOrNull()
+            if (result != null) {
+                executeRadioFetch(result.name, result.uploaderName ?: "Unknown", clearQueue)
+            }
+        } catch (e: Exception) {
+            Log.e("MusicService", "Radio fetch for query error: $query", e)
         }
     }
 
@@ -324,7 +405,6 @@ class MusicService : MediaLibraryService() {
             }
 
             val mediaItems = mutableListOf<androidx.media3.common.MediaItem>()
-            // Resolve first 3 tracks up front
             val initialBatch = filteredItems.take(3)
             for (item in initialBatch) {
                 val watchUrl = if (item.url.startsWith("/")) "https://www.youtube.com${item.url}" else item.url
@@ -349,7 +429,6 @@ class MusicService : MediaLibraryService() {
                 }
             }
 
-            // Remaining tracks stored with watch_url for lazy pre-resolution
             for (item in filteredItems.drop(3)) {
                 val watchUrl = if (item.url.startsWith("/")) "https://www.youtube.com${item.url}" else item.url
                 val extras = Bundle().apply {
@@ -544,7 +623,6 @@ class MusicService : MediaLibraryService() {
                 Log.e("MusicService", "Player error encountered: ${error.message}", error)
                 val now = System.currentTimeMillis()
                 if (now - lastErrorTimeMs < 1500) {
-                    // Debounce rapid successive errors to avoid cascade skipping
                     return
                 }
                 lastErrorTimeMs = now
@@ -635,6 +713,55 @@ class MusicService : MediaLibraryService() {
                 return Futures.immediateFuture(LibraryResult.ofItem(rootItem, params))
             }
 
+            override fun onSearch(
+                session: MediaLibrarySession,
+                browser: MediaSession.ControllerInfo,
+                query: String,
+                params: LibraryParams?
+            ): ListenableFuture<LibraryResult<Void>> {
+                playFromSearchQuery(query)
+                return Futures.immediateFuture(LibraryResult.ofVoid())
+            }
+
+            override fun onGetSearchResult(
+                session: MediaLibrarySession,
+                browser: MediaSession.ControllerInfo,
+                query: String,
+                page: Int,
+                pageSize: Int,
+                params: LibraryParams?
+            ): ListenableFuture<LibraryResult<ImmutableList<androidx.media3.common.MediaItem>>> {
+                val settableFuture = com.google.common.util.concurrent.SettableFuture.create<LibraryResult<ImmutableList<androidx.media3.common.MediaItem>>>()
+                scope.launch(Dispatchers.IO) {
+                    val allSongs = repository.getSongs()
+                    val lowerQuery = query.lowercase().trim()
+                    val matchedSongs = allSongs.filter { song ->
+                        song.title.lowercase().contains(lowerQuery) ||
+                        song.artist.lowercase().contains(lowerQuery) ||
+                        song.album.lowercase().contains(lowerQuery)
+                    }.take(20)
+
+                    val items = matchedSongs.map { song ->
+                        androidx.media3.common.MediaItem.Builder()
+                            .setMediaId("SONG_${song.id}")
+                            .setUri(song.uri)
+                            .setMediaMetadata(
+                                androidx.media3.common.MediaMetadata.Builder()
+                                    .setTitle(song.title)
+                                    .setArtist(song.artist)
+                                    .setAlbumTitle(song.album)
+                                    .setIsBrowsable(false)
+                                    .setIsPlayable(true)
+                                    .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC)
+                                    .build()
+                            )
+                            .build()
+                    }
+                    settableFuture.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
+                }
+                return settableFuture
+            }
+
             override fun onGetChildren(
                 session: MediaLibrarySession,
                 browser: MediaSession.ControllerInfo,
@@ -695,9 +822,77 @@ class MusicService : MediaLibraryService() {
                                         .setIsPlayable(false)
                                         .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
                                         .build()
+                                ).build(),
+                            androidx.media3.common.MediaItem.Builder()
+                                .setMediaId("RECENTLY_PLAYED")
+                                .setMediaMetadata(
+                                    androidx.media3.common.MediaMetadata.Builder()
+                                        .setTitle("Recently Played")
+                                        .setIsBrowsable(true)
+                                        .setIsPlayable(false)
+                                        .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
+                                        .build()
+                                ).build(),
+                            androidx.media3.common.MediaItem.Builder()
+                                .setMediaId("MOST_PLAYED")
+                                .setMediaMetadata(
+                                    androidx.media3.common.MediaMetadata.Builder()
+                                        .setTitle("Most Played")
+                                        .setIsBrowsable(true)
+                                        .setIsPlayable(false)
+                                        .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
+                                        .build()
                                 ).build()
                         )
                         return Futures.immediateFuture(LibraryResult.ofItemList(items, params))
+                    }
+                    "RECENTLY_PLAYED" -> {
+                        val settableFuture = com.google.common.util.concurrent.SettableFuture.create<LibraryResult<ImmutableList<androidx.media3.common.MediaItem>>>()
+                        scope.launch {
+                            val songs = repository.getSongs().filter { it.lastPlayed > 0 }.sortedByDescending { it.lastPlayed }.take(25)
+                            val items = songs.map { song ->
+                                androidx.media3.common.MediaItem.Builder()
+                                    .setMediaId("SONG_${song.id}")
+                                    .setUri(song.uri)
+                                    .setMediaMetadata(
+                                        androidx.media3.common.MediaMetadata.Builder()
+                                            .setTitle(song.title)
+                                            .setArtist(song.artist)
+                                            .setAlbumTitle(song.album)
+                                            .setIsBrowsable(false)
+                                            .setIsPlayable(true)
+                                            .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC)
+                                            .build()
+                                    )
+                                    .build()
+                            }
+                            settableFuture.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
+                        }
+                        return settableFuture
+                    }
+                    "MOST_PLAYED" -> {
+                        val settableFuture = com.google.common.util.concurrent.SettableFuture.create<LibraryResult<ImmutableList<androidx.media3.common.MediaItem>>>()
+                        scope.launch {
+                            val songs = repository.getSongs().filter { it.playCount > 0 }.sortedByDescending { it.playCount }.take(25)
+                            val items = songs.map { song ->
+                                androidx.media3.common.MediaItem.Builder()
+                                    .setMediaId("SONG_${song.id}")
+                                    .setUri(song.uri)
+                                    .setMediaMetadata(
+                                        androidx.media3.common.MediaMetadata.Builder()
+                                            .setTitle(song.title)
+                                            .setArtist(song.artist)
+                                            .setAlbumTitle(song.album)
+                                            .setIsBrowsable(false)
+                                            .setIsPlayable(true)
+                                            .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC)
+                                            .build()
+                                    )
+                                    .build()
+                            }
+                            settableFuture.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
+                        }
+                        return settableFuture
                     }
                     "ALL_SONGS" -> {
                         val settableFuture = com.google.common.util.concurrent.SettableFuture.create<LibraryResult<ImmutableList<androidx.media3.common.MediaItem>>>()
